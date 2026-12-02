@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/coregx/coregex v0.12.30
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 )
 
 require (
