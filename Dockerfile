@@ -10,7 +10,7 @@ RUN go mod download
 COPY . .
 RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/eclaim-mcp .
 
-FROM alpine:3.24 AS runtime
+FROM alpine:3.25 AS runtime
 RUN apk add --no-cache ca-certificates
 COPY --from=build /out/eclaim-mcp /usr/local/bin/eclaim-mcp
 
