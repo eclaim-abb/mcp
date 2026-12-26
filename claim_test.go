@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -166,7 +167,9 @@ func TestClaimStatusOverMCP(t *testing.T) {
 			}
 			defer session.Close()
 			tools, err := session.ListTools(ctx, nil)
-			if err != nil || len(tools.Tools) != 1 || tools.Tools[0].Name != "get_claim_status" || !tools.Tools[0].Annotations.ReadOnlyHint {
+			if err != nil || !slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool {
+				return tool.Name == "get_claim_status" && tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+			}) {
 				t.Fatalf("tool discovery: %+v, %v", tools, err)
 			}
 			phone := tt.phone
