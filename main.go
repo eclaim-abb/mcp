@@ -80,6 +80,7 @@ func newHandler(cfg config) http.Handler {
 		Description: "Get the current status of a vehicle claim after verifying the last four digits of the registered phone.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, checker.check)
+	checker.addVehicleLookupTools(server)
 	stream := http.NewCrossOriginProtection().Handler(mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 16 << 10},

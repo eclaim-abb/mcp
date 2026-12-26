@@ -5,6 +5,23 @@ Tool MCP `get_claim_status` menerima nomor registrasi dan empat digit terakhir
 nomor HP terdaftar. Layanan memverifikasi input melalui endpoint tracking v2
 sebelum mengambil status dan waktu aktivitas terkini.
 
+## Tool tracking klaim
+
+| Tool MCP | Tipe API | Input |
+| --- | --- | --- |
+| `get_claim_status` | `reg_id` | `registration_number`, `phone_last4` |
+| `get_claim_status_by_license` | `license` | `license_number` |
+| `get_claim_status_by_chasis` | `chasis` | `chasis_number` |
+| `get_claim_status_by_engine` | `engine` | `engine_number` |
+
+Untuk mencari lewat nomor polisi, panggil `get_claim_status_by_license`
+dengan argumen `{"license_number":"B 1234 XY"}`. Ketiga tool pencarian kendaraan
+mengembalikan `claim_reg_ids` yang berisi pasangan `claim_reg_id` dan
+`claim_loss_date` untuk setiap klaim yang cocok. Jika tidak ada kecocokan,
+hasilnya `{"claim_reg_ids":[]}`. Gunakan ID klaim yang dipilih sebagai
+`registration_number` pada `get_claim_status` dan sertakan `phone_last4`
+untuk melihat statusnya.
+
 ## Konfigurasi
 
 | Variabel | Nilai |

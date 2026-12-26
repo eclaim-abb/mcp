@@ -32,6 +32,7 @@ var (
 	errVerification     = errors.New("VERIFICATION_FAILED")
 	errRateLimit        = errors.New("RATE_LIMITED")
 	errUnavailable      = errors.New("SERVICE_UNAVAILABLE")
+	errClaimNotFound    = errors.New("claim not found")
 )
 
 type claimInput struct {
@@ -97,12 +98,9 @@ func (c *claimChecker) check(ctx context.Context, _ *mcp.CallToolRequest, input 
 			} `json:"activity"`
 		} `json:"data"`
 	}
-	err = c.postForm(ctx, trackingPath, url.Values{
-		"params_data_client":   {c.clientID},
-		"params_data_tracking": {registration},
-		"params_tracking_type": {"reg_id"},
-		"params_verify_token":  {verified.Data.Token},
-	}, &tracking)
+	form := c.trackingForm("reg_id", registration)
+	form.Set("params_verify_token", verified.Data.Token)
+	err = c.postForm(ctx, trackingPath, form, &tracking)
 	if err != nil {
 		return nil, claimStatus{}, err
 	}
@@ -154,12 +152,27 @@ func (c *claimChecker) postForm(ctx context.Context, path string, form url.Value
 	if path == verifyPath && resp.StatusCode == http.StatusBadRequest {
 		return errVerification
 	}
-	if resp.StatusCode != http.StatusOK {
+	isLookupBadRequest := path == trackingPath && form.Get("params_tracking_type") != "reg_id" && resp.StatusCode == http.StatusBadRequest
+	if resp.StatusCode != http.StatusOK && !isLookupBadRequest {
 		log.Printf("eclaim-api %s: HTTP %d", path, resp.StatusCode)
 		return errUnavailable
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
-	if err != nil || len(raw) > maxAPIResponseBytes || json.Unmarshal(raw, result) != nil {
+	if err != nil || len(raw) > maxAPIResponseBytes {
+		log.Printf("eclaim-api %s: invalid response", path)
+		return errUnavailable
+	}
+	if isLookupBadRequest {
+		var failure struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(raw, &failure) == nil && failure.Message == "Data claim not found!" {
+			return errClaimNotFound
+		}
+		log.Printf("eclaim-api %s: HTTP %d", path, resp.StatusCode)
+		return errUnavailable
+	}
+	if json.Unmarshal(raw, result) != nil {
 		log.Printf("eclaim-api %s: invalid response", path)
 		return errUnavailable
 	}
