@@ -24,12 +24,18 @@ func TestClaimStatusOverMCP(t *testing.T) {
 		activity     bool
 		timeout      bool
 		unauthorized bool
+		authStatus   int
+		rejectTrack  int32
+		wantAuth     int32
 		repeat       int
 		wantError    string
 		wantVerify   int32
 		wantTracking int32
 	}{
 		{name: "verified", activity: true, wantVerify: 1, wantTracking: 1},
+		{name: "retry tracking after JWT rejection", rejectTrack: 1, wantAuth: 2, wantVerify: 1, wantTracking: 2},
+		{name: "stop after two rejected JWTs", rejectTrack: 2, wantAuth: 2, wantVerify: 1, wantTracking: 2, wantError: "SERVICE_UNAVAILABLE"},
+		{name: "auth whitelist denied", authStatus: 403, wantAuth: 1, wantError: "SERVICE_UNAVAILABLE"},
 		{name: "no activity", wantVerify: 1, wantTracking: 1},
 		{name: "mismatch", verifyStatus: 400, verifyBody: `{"message":"Nomor telepon tidak sesuai."}`, wantError: "VERIFICATION_FAILED", wantVerify: 1},
 		{name: "unknown registration", verifyStatus: 400, verifyBody: `{"message":"Data claim not found!"}`, wantError: "VERIFICATION_FAILED", wantVerify: 1},
@@ -40,15 +46,41 @@ func TestClaimStatusOverMCP(t *testing.T) {
 		{name: "invalid service token", unauthorized: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var verifies, tracks atomic.Int32
+			var authCalls, verifies, tracks atomic.Int32
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
 					t.Errorf("unexpected request method or content type")
 				}
-				if err := r.ParseForm(); err != nil || r.Form.Get("params_data_client") != "42" {
-					t.Errorf("unexpected client form: %v", err)
-				}
 				w.Header().Set("Content-Type", "application/json")
+				if err := r.ParseForm(); err != nil {
+					t.Error("invalid form")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if r.URL.Path == "/auth" {
+					if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" ||
+						r.PostForm.Get("userId") != "api-test-user" || r.PostForm.Get("password") != "api-test-password+ " {
+						t.Error("expected upstream credentials only in the request body")
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					call := authCalls.Add(1)
+					if tt.authStatus != 0 {
+						w.WriteHeader(tt.authStatus)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"token":"api-test-token-%d","expired":%d}`, call, time.Now().Add(time.Minute).Unix())
+					return
+				}
+				if r.PostForm.Get("params_data_client") != "42" {
+					t.Error("unexpected business client ID")
+				}
+				expected := fmt.Sprintf("Bearer api-test-token-%d", authCalls.Load())
+				if authCalls.Load() == 0 || r.Header.Get("Authorization") != expected {
+					t.Error("upstream request missing the current API JWT")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
 				switch r.URL.Path {
 				case verifyPath:
 					verifies.Add(1)
@@ -68,10 +100,14 @@ func TestClaimStatusOverMCP(t *testing.T) {
 					}
 					_, _ = io.WriteString(w, `{"data":{"verified":true,"verify_token":"synthetic-token"}}`)
 				case trackingPath:
-					tracks.Add(1)
+					trackCall := tracks.Add(1)
 					if verifies.Load() == 0 || r.Form.Get("params_data_tracking") != "REG12345" ||
 						r.Form.Get("params_tracking_type") != "reg_id" || r.Form.Get("params_verify_token") != "synthetic-token" {
 						t.Error("tracking called without the verified registration and token")
+					}
+					if trackCall <= tt.rejectTrack {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
 					}
 					activity := "null"
 					if tt.activity {
@@ -88,7 +124,10 @@ func TestClaimStatusOverMCP(t *testing.T) {
 			if tt.timeout {
 				timeout = 100 * time.Millisecond
 			}
-			cfg := config{apiURL: api.URL, clientID: "42", token: strings.Repeat("x", 32), timeout: timeout}
+			cfg := config{
+				apiURL: api.URL, clientID: "42", token: strings.Repeat("x", 32), timeout: timeout,
+				apiUsername: "api-test-user", apiPassword: "api-test-password+ ",
+			}
 			server := httptest.NewServer(newHandler(cfg))
 			defer server.Close()
 			resp, err := server.Client().Get(server.URL + "/health")
@@ -117,6 +156,9 @@ func TestClaimStatusOverMCP(t *testing.T) {
 					_ = session.Close()
 					t.Fatal("accepted invalid service token")
 				}
+				if authCalls.Load() != 0 {
+					t.Fatal("unauthorized inbound connection contacted the API")
+				}
 				return
 			}
 			if err != nil {
@@ -144,6 +186,13 @@ func TestClaimStatusOverMCP(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+			}
+			wantAuth := tt.wantAuth
+			if wantAuth == 0 && tt.wantVerify > 0 {
+				wantAuth = 1
+			}
+			if authCalls.Load() != wantAuth {
+				t.Fatalf("auth calls = %d, want %d", authCalls.Load(), wantAuth)
 			}
 			if verifies.Load() != tt.wantVerify || tracks.Load() != tt.wantTracking {
 				t.Fatalf("verify calls = %d, tracking calls = %d", verifies.Load(), tracks.Load())

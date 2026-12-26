@@ -50,6 +50,7 @@ type claimChecker struct {
 	apiURL, clientID string
 	timeout          time.Duration
 	client           *http.Client
+	auth             apiAuth
 	attempts         attemptLimiter
 }
 
@@ -123,18 +124,30 @@ func (c *claimChecker) check(ctx context.Context, _ *mcp.CallToolRequest, input 
 }
 
 func (c *claimChecker) postForm(ctx context.Context, path string, form url.Values, result any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURL+path, strings.NewReader(form.Encode()))
+	token, err := c.auth.get(ctx, nil)
 	if err != nil {
+		log.Printf("eclaim-api /auth: %v", err)
 		return errUnavailable
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.client.Do(req)
+	body := form.Encode()
+	resp, err := c.sendForm(ctx, path, body, token.value)
+	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+		_ = resp.Body.Close()
+		token, err = c.auth.get(ctx, token)
+		if err != nil {
+			log.Printf("eclaim-api /auth: %v", err)
+			return errUnavailable
+		}
+		resp, err = c.sendForm(ctx, path, body, token.value)
+	}
 	if err != nil {
 		log.Printf("eclaim-api %s: request failed", path)
 		return errUnavailable
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.auth.invalidate(token)
+	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return errRateLimit
 	}
@@ -151,6 +164,17 @@ func (c *claimChecker) postForm(ctx context.Context, path string, form url.Value
 		return errUnavailable
 	}
 	return nil
+}
+
+func (c *claimChecker) sendForm(ctx context.Context, path, body, token string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURL+path, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	return c.client.Do(req)
 }
 
 type attemptLimiter struct {
