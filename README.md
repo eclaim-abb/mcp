@@ -11,15 +11,17 @@ sebelum mengambil status dan waktu aktivitas terkini.
 | --- | --- |
 | `ECLAIM_API_BASE_URL` | URL dasar internal `eclaim-api` |
 | `ECLAIM_API_CLIENT_ID` | Nomor client yang digunakan oleh endpoint tracking |
-| `MCP_AUTH_TOKEN` | Token antarservice minimal 32 karakter tanpa spasi |
+| `ECLAIM_API_USERNAME` | Username kredensial service untuk `POST /auth` pada API |
+| `ECLAIM_API_PASSWORD` | Password kredensial tersebut, dari secret deployment |
+| `MCP_AUTH_TOKEN` | Token untuk request masuk dari bot ke `/mcp`, minimal 32 karakter tanpa spasi |
 | `ECLAIM_MCP_LISTEN_ADDR` | Default `127.0.0.1:8091` |
 | `ECLAIM_API_TIMEOUT` | Default `10s` untuk verifikasi dan tracking secara keseluruhan |
 
 ## Menjalankan dengan Docker
 
 Compose membangun image dengan Go `1.27.4`. Dari folder project, salin
-`.env.example` ke `.env` dan isi URL internal `eclaim-api`, ID client, serta
-token yang sama dengan bot.
+`.env.example` ke `.env`. Isi URL internal `eclaim-api`, ID client, kredensial
+API khusus MCP, dan token masuk yang sama dengan bot.
 
 ```powershell
 Copy-Item .env.example .env
@@ -59,6 +61,37 @@ Dalam konfigurasi jaringan bersama, gunakan
 `MCP_TOOL_URL=http://eclaim-mcp:8091/mcp` di bot. Tambahkan jaringan eksternal
 yang sama pada layanan bot jika Compose-nya terpisah.
 
+Siapkan kredensial MCP di `m_api_auth` dengan `api_auth_internal_access = 0`.
+Untuk menentukan nilai `api_auth_whitelist`, cocokkan IP container MCP pada
+jaringan bersama dengan alamat yang terlihat oleh API saat koneksi langsung di
+jaringan itu. Pada host Docker, jalankan perintah berikut dari folder MCP. Ganti
+`eclaim-api_mynet` jika nama jaringan berbeda.
+
+```sh
+docker inspect --format '{{(index .NetworkSettings.Networks "eclaim-api_mynet").IPAddress}}' "$(docker compose ps -q eclaim-mcp)"
+```
+
+IP container dapat berubah saat dibuat ulang. Gunakan alamat sumber stabil
+untuk whitelist produksi, atau perbarui whitelist saat alamat berubah. Jika
+runtime menetapkan proxy HTTP, pastikan `NO_PROXY` mencakup host internal API.
+Validasi whitelist dengan menjalankan `get_claim_status` dari container MCP.
+Setelah penerbitan token berhasil, query berikut menunjukkan IP yang dicatat
+API untuk kredensial itu tanpa membaca JWT. Ganti nama username dengan
+kredensial MCP pada environment tersebut.
+
+```sql
+SELECT k.api_key_ipaddress
+FROM m_api_key AS k
+JOIN m_api_auth AS a ON a.api_auth_no = k.api_auth_no
+WHERE a.api_auth_username = 'username-service-mcp'
+ORDER BY k.api_key_no DESC
+LIMIT 1;
+```
+
+Respons `403` pada `POST /auth` perlu diperiksa terhadap IP sumber. Jika request
+ditolak, API tidak membuat baris token baru. `GET /health` hanya mengecek
+proses MCP.
+
 ## Menjalankan langsung dengan Go
 
 Gunakan Go `1.27.4`. Set variabel di lingkungan proses, lalu jalankan `go run .` atau build dengan
@@ -69,6 +102,9 @@ berkomunikasi lintas host. Beri bot `MCP_TOOL_URL` dengan akhiran `/mcp` dan
 
 Batas percobaan adalah lima verifikasi per nomor registrasi dalam 15 menit.
 Hitungan disimpan di memori proses dan kembali kosong saat proses dimulai ulang.
+JWT API disimpan di memori hingga masa berlaku berakhir. Jika API menolak JWT
+dengan HTTP 401, MCP meminta token lagi dan mengulang request terkait maksimal
+satu kali. Token verifikasi empat digit tetap dikirim ke endpoint tracking.
 Untuk data riil, gunakan `eclaim-api` dalam mode produksi agar request dan
 response body tracking tidak masuk ke log upstream.
 

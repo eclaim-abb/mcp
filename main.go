@@ -21,16 +21,19 @@ import (
 
 type config struct {
 	addr, apiURL, clientID, token string
+	apiUsername, apiPassword      string
 	timeout                       time.Duration
 }
 
 func loadConfig() (config, error) {
 	cfg := config{
-		addr:     strings.TrimSpace(os.Getenv("ECLAIM_MCP_LISTEN_ADDR")),
-		apiURL:   strings.TrimRight(strings.TrimSpace(os.Getenv("ECLAIM_API_BASE_URL")), "/"),
-		clientID: strings.TrimSpace(os.Getenv("ECLAIM_API_CLIENT_ID")),
-		token:    strings.TrimSpace(os.Getenv("MCP_AUTH_TOKEN")),
-		timeout:  10 * time.Second,
+		addr:        strings.TrimSpace(os.Getenv("ECLAIM_MCP_LISTEN_ADDR")),
+		apiURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("ECLAIM_API_BASE_URL")), "/"),
+		clientID:    strings.TrimSpace(os.Getenv("ECLAIM_API_CLIENT_ID")),
+		token:       strings.TrimSpace(os.Getenv("MCP_AUTH_TOKEN")),
+		apiUsername: strings.TrimSpace(os.Getenv("ECLAIM_API_USERNAME")),
+		apiPassword: os.Getenv("ECLAIM_API_PASSWORD"),
+		timeout:     10 * time.Second,
 	}
 	if cfg.addr == "" {
 		cfg.addr = "127.0.0.1:8091"
@@ -43,6 +46,9 @@ func loadConfig() (config, error) {
 	clientID, err := strconv.ParseUint(cfg.clientID, 10, 64)
 	if err != nil || clientID == 0 {
 		return config{}, errors.New("ECLAIM_API_CLIENT_ID must be a positive eclaim-api client number")
+	}
+	if cfg.apiUsername == "" || cfg.apiPassword == "" {
+		return config{}, errors.New("ECLAIM_API_USERNAME and ECLAIM_API_PASSWORD are required")
 	}
 	if len(cfg.token) < 32 || strings.ContainsAny(cfg.token, " \t\r\n") {
 		return config{}, errors.New("MCP_AUTH_TOKEN must be a service token of at least 32 characters without whitespace")
@@ -57,13 +63,15 @@ func loadConfig() (config, error) {
 }
 
 func newHandler(cfg config) http.Handler {
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	checker := claimChecker{
 		apiURL:   cfg.apiURL,
 		clientID: cfg.clientID,
 		timeout:  cfg.timeout,
-		client: &http.Client{
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		client:   client,
+		auth:     apiAuth{client: client, loginURL: cfg.apiURL + "/auth", username: cfg.apiUsername, password: cfg.apiPassword},
 		attempts: attemptLimiter{entries: make(map[string][]time.Time)},
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "eclaim-mcp", Version: "1.0.0"}, nil)

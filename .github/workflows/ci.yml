@@ -61,6 +61,8 @@ jobs:
     env:
       ECLAIM_API_BASE_URL: http://127.0.0.1:1
       ECLAIM_API_CLIENT_ID: "42"
+      ECLAIM_API_USERNAME: synthetic-ci-api-user
+      ECLAIM_API_PASSWORD: synthetic-ci-api-password
       MCP_AUTH_TOKEN: synthetic-ci-smoke-test-token-0001
       ECLAIM_MCP_HOST_PORT: "8091"
     steps:
